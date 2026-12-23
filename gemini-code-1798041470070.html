@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flappy Bird</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      background: #1e1e1e;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+    canvas {
+      border: 3px solid #1e1e1e;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="420" height="620"></canvas>
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const WIDTH = 420;
+    const HEIGHT = 620;
+    const GROUND_HEIGHT = 90;
+
+    // Cvetovaya palitra
+    const SKY_TOP = "rgb(78, 192, 247)";
+    const SKY_BOTTOM = "rgb(196, 240, 255)";
+    const CLOUD_WHITE = "rgb(255, 255, 255)";
+
+    const PIPE_GREEN = "rgb(92, 204, 68)";
+    const PIPE_DARK = "rgb(56, 145, 38)";
+    const PIPE_LIGHT = "rgb(145, 235, 115)";
+
+    const GROUND_TOP = "rgb(130, 214, 64)";
+    const GROUND_EARTH = "rgb(219, 190, 120)";
+    const GROUND_SHADOW = "rgb(176, 142, 78)";
+
+    const BIRD_BODY = "rgb(255, 214, 51)";
+    const BIRD_SHADE = "rgb(232, 165, 25)";
+    const BIRD_BEAK = "rgb(255, 115, 36)";
+    const WHITE = "#ffffff";
+    const BLACK = "rgb(30, 30, 30)";
+
+    // Fizika
+    const GRAVITY = 0.95;
+    const JUMP_STRENGTH = -8.2;
+    const PIPE_WIDTH = 68;
+    const PIPE_GAP = 155;
+    const PIPE_SPEED = 3.0;
+    const PIPE_SPAWN_MS = 1450;
+
+    function resetState() {
+      return {
+        bird_x: 115,
+        bird_y: 250,
+        vel_y: 0,
+        pipes: [],
+        score: 0,
+        state: "READY",
+      };
+    }
+
+    const clouds = [
+      { x: 40, y: 95, scale: 1.0, speed: 0.35 },
+      { x: 210, y: 145, scale: 0.8, speed: 0.25 },
+      { x: 340, y: 80, scale: 1.1, speed: 0.4 },
+    ];
+
+    let data = resetState();
+    let best_score = 0;
+    let ground_offset = 0;
+    let last_pipe_time = performance.now();
+
+    function handleJump() {
+      const now = performance.now();
+      if (data.state === "READY") {
+        data.state = "PLAYING";
+        data.vel_y = JUMP_STRENGTH;
+        last_pipe_time = now;
+      } else if (data.state === "PLAYING") {
+        data.vel_y = JUMP_STRENGTH;
+      } else if (data.state === "GAME_OVER") {
+        data = resetState();
+        last_pipe_time = now;
+      }
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        handleJump();
+      }
+    });
+    canvas.addEventListener("pointerdown", () => handleJump());
+
+    function drawRoundRect(x, y, w, h, r, fill, stroke, lineWidth = 2) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+    }
+
+    function drawSkyAndClouds() {
+      const grad = ctx.createLinearGradient(0, 0, 0, HEIGHT - GROUND_HEIGHT);
+      grad.addColorStop(0, SKY_TOP);
+      grad.addColorStop(1, SKY_BOTTOM);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT - GROUND_HEIGHT);
+
+      ctx.fillStyle = CLOUD_WHITE;
+      for (const c of clouds) {
+        const r1 = Math.floor(22 * c.scale);
+        const r2 = Math.floor(28 * c.scale);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r1, 0, Math.PI * 2);
+        ctx.arc(c.x + r1, c.y - 5 * c.scale, r2, 0, Math.PI * 2);
+        ctx.arc(c.x + r1 * 2, c.y, r1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(c.x, c.y, r1 * 2, r1);
+      }
+    }
+
+    function drawPipePair(pipe) {
+      const x = pipe.x;
+      const gap_y = pipe.gap_y;
+      const top_height = gap_y - PIPE_GAP / 2;
+      const bottom_y = gap_y + PIPE_GAP / 2;
+      const bottom_height = (HEIGHT - GROUND_HEIGHT) - bottom_y;
+      const cap_h = 26;
+
+      if (top_height > 0) {
+        ctx.fillStyle = PIPE_GREEN;
+        ctx.fillRect(x, 0, PIPE_WIDTH, top_height);
+        ctx.fillStyle = PIPE_LIGHT;
+        ctx.fillRect(x + 8, 0, 10, top_height);
+        ctx.fillStyle = PIPE_DARK;
+        ctx.fillRect(x + PIPE_WIDTH - 12, 0, 12, top_height);
+        ctx.strokeStyle = BLACK;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, 0, PIPE_WIDTH, top_height);
+
+        drawRoundRect(x - 5, top_height - cap_h, PIPE_WIDTH + 10, cap_h, 4, PIPE_GREEN, BLACK, 2);
+      }
+
+      if (bottom_height > 0) {
+        ctx.fillStyle = PIPE_GREEN;
+        ctx.fillRect(x, bottom_y, PIPE_WIDTH, bottom_height);
+        ctx.fillStyle = PIPE_LIGHT;
+        ctx.fillRect(x + 8, bottom_y, 10, bottom_height);
+        ctx.fillStyle = PIPE_DARK;
+        ctx.fillRect(x + PIPE_WIDTH - 12, bottom_y, 12, bottom_height);
+        ctx.strokeStyle = BLACK;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, bottom_y, PIPE_WIDTH, bottom_height);
+
+        drawRoundRect(x - 5, bottom_y, PIPE_WIDTH + 10, cap_h, 4, PIPE_GREEN, BLACK, 2);
+      }
+    }
+
+    function drawGround() {
+      const ground_y = HEIGHT - GROUND_HEIGHT;
+      ctx.fillStyle = GROUND_EARTH;
+      ctx.fillRect(0, ground_y, WIDTH, GROUND_HEIGHT);
+
+      ctx.fillStyle = GROUND_TOP;
+      ctx.fillRect(0, ground_y, WIDTH, 22);
+
+      ctx.strokeStyle = BLACK;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, ground_y);
+      ctx.lineTo(WIDTH, ground_y);
+      ctx.stroke();
+
+      ctx.strokeStyle = PIPE_DARK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, ground_y + 22);
+      ctx.lineTo(WIDTH, ground_y + 22);
+      ctx.stroke();
+
+      const stripe_w = 24;
+      const offset = ((ground_offset % stripe_w) + stripe_w) % stripe_w;
+      ctx.fillStyle = PIPE_LIGHT;
+      for (let sx = -stripe_w * 2 + offset; sx < WIDTH + stripe_w; sx += stripe_w) {
+        ctx.beginPath();
+        ctx.moveTo(sx, ground_y + 3);
+        ctx.lineTo(sx + 10, ground_y + 3);
+        ctx.lineTo(sx + 2, ground_y + 19);
+        ctx.lineTo(sx - 8, ground_y + 19);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.fillStyle = GROUND_SHADOW;
+      for (let dx = 20; dx < WIDTH; dx += 70) {
+        ctx.beginPath(); ctx.arc(dx, ground_y + 48, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(dx + 32, ground_y + 68, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    function drawBird(x, y, vel_y, wing_up) {
+      const angle = Math.max(-25, Math.min(70, vel_y * 4.5));
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((angle * Math.PI) / 180);
+
+      // Telo
+      ctx.fillStyle = BIRD_BODY;
+      ctx.beginPath(); ctx.ellipse(-3, 0, 18, 14, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = BIRD_SHADE;
+      ctx.beginPath(); ctx.ellipse(-3, 7, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = BLACK; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(-3, 0, 18, 14, 0, 0, Math.PI * 2); ctx.stroke();
+
+      // Glaz
+      ctx.fillStyle = WHITE;
+      ctx.beginPath(); ctx.arc(4, -5, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = BLACK;
+      ctx.beginPath(); ctx.arc(6, -5, 3, 0, Math.PI * 2); ctx.fill();
+
+      // Klyuv
+      ctx.fillStyle = BIRD_BEAK;
+      ctx.beginPath();
+      ctx.moveTo(11, -1); ctx.lineTo(23, 2); ctx.lineTo(11, 6);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+
+      // Krylo
+      const wing_y = wing_up ? -2 : 5;
+      ctx.fillStyle = WHITE;
+      ctx.beginPath(); ctx.ellipse(-7, wing_y, 8, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawTextCentered(text, font, color, y, shadow = true) {
+      ctx.font = font;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      if (shadow) {
+        ctx.fillStyle = BLACK;
+        ctx.fillText(text, WIDTH / 2 + 2, y + 2);
+      }
+      ctx.fillStyle = color;
+      ctx.fillText(text, WIDTH / 2, y);
+    }
+
+    function rectsCollide(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    let lastFrame = performance.now();
+    const FRAME_MS = 1000 / 60;
+
+    function loop(now) {
+      requestAnimationFrame(loop);
+      if (now - lastFrame < FRAME_MS) return;
+      lastFrame = now;
+
+      for (const c of clouds) {
+        c.x -= c.speed;
+        if (c.x < -90) c.x = WIDTH + 50;
+      }
+
+      if (data.state !== "GAME_OVER") {
+        ground_offset -= PIPE_SPEED;
+      }
+
+      if (data.state === "READY") {
+        data.bird_y = 250 + Math.sin((now * 0.25 * Math.PI) / 180) * 8;
+      } else if (data.state === "PLAYING") {
+        data.vel_y += GRAVITY;
+        data.bird_y += data.vel_y;
+
+        if (now - last_pipe_time >= PIPE_SPAWN_MS) {
+          const gap_y = 135 + Math.random() * (HEIGHT - GROUND_HEIGHT - 270);
+          data.pipes.push({ x: WIDTH + 10, gap_y, passed: false });
+          last_pipe_time = now;
+        }
+
+        const bird_rect = { x: data.bird_x - 14, y: data.bird_y - 12, w: 28, h: 24 };
+
+        if (data.bird_y - 14 < 0) {
+          data.bird_y = 14;
+          data.vel_y = 0;
+        }
+
+        if (bird_rect.y + bird_rect.h >= HEIGHT - GROUND_HEIGHT) {
+          data.bird_y = HEIGHT - GROUND_HEIGHT - 12;
+          data.state = "GAME_OVER";
+          best_score = Math.max(best_score, data.score);
+        }
+
+        for (const pipe of data.pipes) {
+          pipe.x -= PIPE_SPEED;
+          if (!pipe.passed && pipe.x + PIPE_WIDTH < data.bird_x) {
+            pipe.passed = true;
+            data.score += 1;
+          }
+
+          const top_rect = { x: pipe.x - 5, y: 0, w: PIPE_WIDTH + 10, h: pipe.gap_y - PIPE_GAP / 2 };
+          const bottom_rect = {
+            x: pipe.x - 5,
+            y: pipe.gap_y + PIPE_GAP / 2,
+            w: PIPE_WIDTH + 10,
+            h: (HEIGHT - GROUND_HEIGHT) - (pipe.gap_y + PIPE_GAP / 2),
+          };
+
+          if (rectsCollide(bird_rect, top_rect) || rectsCollide(bird_rect, bottom_rect)) {
+            data.state = "GAME_OVER";
+            best_score = Math.max(best_score, data.score);
+          }
+        }
+
+        data.pipes = data.pipes.filter((p) => p.x > -PIPE_WIDTH - 20);
+      } else if (data.state === "GAME_OVER") {
+        if (data.bird_y + 12 < HEIGHT - GROUND_HEIGHT) {
+          data.vel_y += GRAVITY;
+          data.bird_y = Math.min(data.bird_y + data.vel_y, HEIGHT - GROUND_HEIGHT - 12);
+        }
+      }
+
+      drawSkyAndClouds();
+      for (const pipe of data.pipes) drawPipePair(pipe);
+      drawGround();
+
+      const wing_up = Math.floor(now / 120) % 2 === 0 && data.state !== "GAME_OVER";
+      drawBird(data.bird_x, data.bird_y, data.vel_y, wing_up);
+
+      if (data.state === "READY") {
+        drawTextCentered("FLAPPY BIRD", "bold 52px Arial", WHITE, 110);
+        drawTextCentered("SPACE or just Click", "bold 24px Arial", WHITE, 180);
+      } else if (data.state === "PLAYING") {
+        drawTextCentered(String(data.score), "bold 52px Arial", WHITE, 45);
+      } else if (data.state === "GAME_OVER") {
+        drawRoundRect(65, 165, WIDTH - 130, 210, 12, "rgb(245, 232, 195)", BLACK, 3);
+        drawTextCentered("GAME OVER", "bold 24px Arial", "rgb(210, 55, 45)", 185, false);
+        drawTextCentered(`Score: ${data.score}`, "bold 24px Arial", BLACK, 230, false);
+        drawTextCentered(`The Best: ${best_score}`, "bold 24px Arial", BLACK, 265, false);
+        drawTextCentered("Restart SPACE / Click", "18px Arial", "rgb(70, 70, 70)", 325, false);
+      }
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
